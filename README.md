@@ -77,3 +77,33 @@ curl -X POST https://twiggy-genie-pz8n.onrender.com/api/eval/token \
 | Estimated Cost (USD) | $0.03910 | $0.06423 |
 
 See **[docs/EVALUATION.md](./docs/EVALUATION.md)** for full failure analysis and iteration notes.
+
+---
+
+## Feature Status
+
+| Requirement | Feature | Status |
+| :--- | :--- | :--- |
+| M1 | Auth & Profile (`signup`, `login`, `PATCH /api/profile`, `/api/eval/token`) | Done |
+| M2 | Commerce API (filters, Haversine ETA, closed-restaurant block, order lifecycle) | Done |
+| M3 | Remote Streamable HTTP MCP Server (`/mcp`, 8 typed tools, confirmation flow) | Done |
+| M4 | Genie Agent (multi-turn edits, clarifying questions, preview before order) | Done |
+| M5 | Code-Level Guardrails (allergen, diet, `> ₹2,000` re-confirm, prompt injection) | Done |
+| M6 | Reproducible Evals (25 intents, latency/cost/violations) | Done |
+| G1 | Streaming replies with collapsible tool-call trace | Done |
+| G2 | Preference memory from past orders | Not implemented |
+| G3 | Live order tracking via SSE | Done |
+| Bonus | Hinglish support | Done |
+| Bonus | Voice ordering (speech-in via `SpeechRecognition` + speech-out via `speechSynthesis`) | Done |
+| Bonus | IST meal-time awareness | Done |
+| Bonus | Group orders (shared link) | Not implemented |
+
+## Test Access / Logins
+
+- **Quick Demo (default tab):** Uses `POST /api/eval/token` to create a fresh isolated user with your chosen city, diet, allergens, and budget—no password needed.
+- **Account Auth:** Use the **Sign Up** tab (`POST /api/auth/signup`) to register with an email and password, and **Log In** (`POST /api/auth/login`) to return to an existing account.
+- **Profile Editing:** Once inside the app, click **Edit Profile** in the sidebar to update city, address, diet, allergens, or budget (`PATCH /api/profile`).
+
+## AI Usage Log
+
+AI coding assistants were used for boilerplate scaffolding, test-case generation, and code review feedback. System architecture, guardrail design, debugging, evaluation runs, and live deployment verification were owned and tested by the author.
