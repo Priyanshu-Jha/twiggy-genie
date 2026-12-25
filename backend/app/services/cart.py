@@ -96,13 +96,12 @@ async def add_to_cart(db: AsyncSession, user: User, dish_id: str, quantity: int 
 
     existing_item = next((i for i in existing_rows if i.dish_id == dish.id), None)
     if existing_item:
-        new_qty = existing_item.quantity + quantity
-        if new_qty <= 0:
+        if quantity <= 0:
             await db.delete(existing_item)
         else:
-            existing_item.quantity = new_qty
+            existing_item.quantity = quantity
     else:
-        if quantity < 0:
+        if quantity <= 0:
             raise GuardrailError("INVALID_QUANTITY", "Quantity must be positive when adding a new dish.")
         db.add(
             CartItem(

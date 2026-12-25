@@ -75,7 +75,7 @@ OPENAI_TOOLS = [
         "type": "function",
         "function": {
             "name": "add_to_cart",
-            "description": "Add, update, or remove (quantity=0) a dish in the user's cart.",
+            "description": "Set the exact quantity of a dish in the user's cart (use quantity=0 to remove).",
             "parameters": {
                 "type": "object",
                 "properties": {

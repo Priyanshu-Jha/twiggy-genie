@@ -86,7 +86,7 @@ async def get_menu(
 
 @mcp.tool()
 async def add_to_cart(dish_id: str, quantity: int = 1) -> dict:
-    """Add, update, or remove (quantity=0) a dish in the user's cart. Enforces diet, allergen, and open-restaurant guardrails."""
+    """Set the exact quantity of a dish in the user's cart (use quantity=0 to remove). Enforces diet, allergen, and open-restaurant guardrails."""
     async with AsyncSessionLocal() as db:
         user = await _get_authenticated_user(db)
         try:
