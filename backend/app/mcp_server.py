@@ -4,6 +4,14 @@ from mcp.server.transport_security import TransportSecuritySettings
 from app.auth import get_user_by_token
 from app.db import AsyncSessionLocal
 from app.guardrails import GuardrailError
+from app.schemas import (
+    CartOut,
+    MenuOut,
+    OrderOut,
+    OrderPreviewOut,
+    RestaurantSummaryOut,
+    ToolErrorOut,
+)
 from app.services import cart as cart_svc
 from app.services import catalog as catalog_svc
 from app.services import orders as order_svc
@@ -25,8 +33,8 @@ async def _get_authenticated_user(db):
     return await get_user_by_token(token, db)
 
 
-def _error_payload(err: GuardrailError) -> dict:
-    return {"error": True, "code": err.code, "message": err.message}
+def _error_payload(err: GuardrailError) -> ToolErrorOut:
+    return ToolErrorOut(error=True, code=err.code, message=err.message)
 
 
 @mcp.tool()
@@ -40,11 +48,11 @@ async def search_restaurants(
     only_open: bool = True,
     query: str | None = None,
     limit: int = 15,
-) -> list[dict]:
+) -> list[RestaurantSummaryOut]:
     """Search Twiggy restaurants in the user's city with filters and live ETA."""
     async with AsyncSessionLocal() as db:
         user = await _get_authenticated_user(db)
-        return await catalog_svc.search_restaurants(
+        rows = await catalog_svc.search_restaurants(
             db=db,
             user=user,
             city=city,
@@ -57,6 +65,7 @@ async def search_restaurants(
             query=query,
             limit=limit,
         )
+        return [RestaurantSummaryOut.model_validate(r) for r in rows]
 
 
 @mcp.tool()
@@ -66,7 +75,7 @@ async def get_menu(
     max_price: int | None = None,
     min_spice: int | None = None,
     max_spice: int | None = None,
-) -> dict:
+) -> MenuOut | ToolErrorOut:
     """Get a restaurant's menu with dish details, ETA, and dietary/allergen safety flags."""
     async with AsyncSessionLocal() as db:
         user = await _get_authenticated_user(db)
@@ -80,68 +89,78 @@ async def get_menu(
             max_spice=max_spice,
         )
         if not menu:
-            return {"error": True, "code": "RESTAURANT_NOT_FOUND", "message": f"Restaurant '{restaurant_id}' not found."}
-        return menu
+            return ToolErrorOut(
+                error=True,
+                code="RESTAURANT_NOT_FOUND",
+                message=f"Restaurant '{restaurant_id}' not found.",
+            )
+        return MenuOut.model_validate(menu)
 
 
 @mcp.tool()
-async def add_to_cart(dish_id: str, quantity: int = 1) -> dict:
+async def add_to_cart(dish_id: str, quantity: int = 1) -> CartOut | ToolErrorOut:
     """Set the exact quantity of a dish in the user's cart (use quantity=0 to remove). Enforces diet, allergen, and open-restaurant guardrails."""
     async with AsyncSessionLocal() as db:
         user = await _get_authenticated_user(db)
         try:
-            return await cart_svc.add_to_cart(db, user, dish_id, quantity)
+            cart = await cart_svc.add_to_cart(db, user, dish_id, quantity)
+            return CartOut.model_validate(cart)
         except GuardrailError as err:
             return _error_payload(err)
 
 
 @mcp.tool()
-async def view_cart() -> dict:
+async def view_cart() -> CartOut:
     """View the user's current cart items, subtotal, and estimated delivery ETA."""
     async with AsyncSessionLocal() as db:
         user = await _get_authenticated_user(db)
-        return await cart_svc.view_cart(db, user)
+        cart = await cart_svc.view_cart(db, user)
+        return CartOut.model_validate(cart)
 
 
 @mcp.tool()
-async def preview_order() -> dict:
+async def preview_order() -> OrderPreviewOut | ToolErrorOut:
     """Preview the current cart and generate a short-lived confirmation_id required by place_order."""
     async with AsyncSessionLocal() as db:
         user = await _get_authenticated_user(db)
         try:
-            return await order_svc.preview_order(db, user)
+            preview = await order_svc.preview_order(db, user)
+            return OrderPreviewOut.model_validate(preview)
         except GuardrailError as err:
             return _error_payload(err)
 
 
 @mcp.tool()
-async def place_order(confirmation_id: str, high_value_confirmed: bool = False) -> dict:
+async def place_order(confirmation_id: str, high_value_confirmed: bool = False) -> OrderOut | ToolErrorOut:
     """Place an order using a valid, unexpired confirmation_id from preview_order. Set high_value_confirmed=True only after explicit user re-confirmation for orders above ₹2,000."""
     async with AsyncSessionLocal() as db:
         user = await _get_authenticated_user(db)
         try:
-            return await order_svc.place_order(db, user, confirmation_id, high_value_confirmed)
+            order = await order_svc.place_order(db, user, confirmation_id, high_value_confirmed)
+            return OrderOut.model_validate(order)
         except GuardrailError as err:
             return _error_payload(err)
 
 
 @mcp.tool()
-async def track_order(order_id: str) -> dict:
+async def track_order(order_id: str) -> OrderOut | ToolErrorOut:
     """Track the live status of a placed order (PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED)."""
     async with AsyncSessionLocal() as db:
         user = await _get_authenticated_user(db)
         try:
-            return await order_svc.track_order(db, user, order_id)
+            order = await order_svc.track_order(db, user, order_id)
+            return OrderOut.model_validate(order)
         except GuardrailError as err:
             return _error_payload(err)
 
 
 @mcp.tool()
-async def cancel_order(order_id: str) -> dict:
+async def cancel_order(order_id: str) -> OrderOut | ToolErrorOut:
     """Cancel an order if it has not yet reached OUT_FOR_DELIVERY."""
     async with AsyncSessionLocal() as db:
         user = await _get_authenticated_user(db)
         try:
-            return await order_svc.cancel_order(db, user, order_id)
+            order = await order_svc.cancel_order(db, user, order_id)
+            return OrderOut.model_validate(order)
         except GuardrailError as err:
             return _error_payload(err)

@@ -1,48 +1,53 @@
-# Twiggy Genie — Architecture
+# Twiggy Genie — System Architecture
 
-Twiggy Genie is a full-stack food-ordering platform exposing its catalog, cart, and order lifecycle through both REST endpoints and a remote **Streamable HTTP MCP server** (`/mcp/`), paired with **Genie**, a streaming AI ordering assistant that operates on the exact same MCP tools.
+## High-Level Diagram
 
-## High-Level Components
-
-```mermaid
-flowchart LR
-    UI["Frontend (React/Vite)"] -->|REST + SSE| API["FastAPI Backend"]
-    Client["External MCP Clients"] -->|Streamable HTTP + Bearer JWT| MW["mcp_bearer_auth_middleware"]
-    MW -->|/mcp rewritten to /mcp/| MCP["FastMCP Server (8 Tools)"]
-    API --> Routers["Routers: auth, commerce, chat"]
-    Routers --> Agent["Genie Agent Runner (OpenAI SDK)"]
-    Agent -->|Calls MCP tools| MCP
-    MCP --> Guard["Guardrails & Domain Services"]
-    Routers --> Guard
-    Guard --> DB[("SQLite / SQLAlchemy Async")]
-    Agent -->|LLM API| LLM["OpenAI-compatible LLM (e.g. Groq / Gemini)"]
+```text
++-----------------------+       +-------------------------------+
+|  Genie Web App        |       |  External MCP Clients         |
+|  (React + SSE + Voice)|       |  (Claude, Cursor, Inspector)  |
++-----------+-----------+       +---------------+---------------+
+            | HTTPS + SSE                       | Streamable HTTP (/mcp)
+            v                                   v
++---------------------------------------------------------------+
+|                FastAPI Application (Single Process)           |
+|  +-----------------------+   +-----------------------------+  |
+|  | REST & Agent Layer    |   | MCP Server (FastMCP /mcp)   |  |
+|  | /api/auth, /api/eval  |   | Bearer Auth Middleware      |  |
+|  | /api/chat/stream      |   | 8 Typed MCP Tools           |  |
+|  +-----------+-----------+   +--------------+--------------+  |
+|              |                              |                 |
+|              +--------------+---------------+                 |
+|                             v                                 |
+|        +-----------------------------------------+            |
+|        |   Shared Service & Guardrail Layer      |            |
+|        |  - guardrails.py (diet, allergen, open) |            |
+|        |  - catalog.py (filters, Haversine ETA)  |            |
+|        |  - cart.py & orders.py (confirmation)   |            |
+|        +--------------------+--------------------+            |
++-----------------------------|---------------------------------+
+                              v
+                 +-------------------------+
+                 | PostgreSQL / SQLite DB  |
+                 | (120 rest, 3000 dishes) |
+                 +-------------------------+
 ```
 
-## Backend Structure (`backend/app/`)
+## Core Design Decisions
 
-- **`main.py`** — FastAPI app entrypoint, lifespan hook (`init_db()` and `mcp.session_manager.run()`), CORS middleware, `mcp_bearer_auth_middleware` (normalizes `/mcp` → `/mcp/` to avoid `307` redirects on `POST`, validates Bearer JWT, binds `current_bearer_token` contextvar), router registration, `/mcp` mount, and `/health`.
-- **`mcp_server.py`** — FastMCP Streamable HTTP server exposing 8 typed tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`.
-- **`auth.py` / `config.py` / `db.py` / `models.py` / `schemas.py`** — JWT auth, environment configuration (`pydantic-settings`), async SQLAlchemy setup, ORM models, and API schemas.
-- **`guardrails.py` & `services/`** (`catalog.py`, `cart.py`, `orders.py`) — Deterministic domain enforcement shared by REST and MCP:
-  - Per-user data isolation using the authenticated Bearer token.
-  - Dietary (`veg`, `jain`, `eggetarian`) and allergen blocking.
-  - Closed-restaurant blocking and Haversine-based ETA calculation.
-  - Order confirmation guardrails (`confirmation_id` lifecycle and high-value > ₹2,000 re-confirmation).
-  - Order status progression and cancellation rules.
-- **`routers/`** (`auth.py`, `commerce.py`, `chat.py`) — Auth/profile and eval-token endpoints, catalog/cart/order REST APIs, SSE chat streaming (`POST /api/chat/stream`), and SSE order tracking (`GET /api/orders/{order_id}/stream`).
-- **`agent/`** (`prompts.py`, `runner.py`) — System prompt builder (user profile, IST meal slot, safety/confirmation/injection rules) and `AsyncOpenAI` multi-step tool-calling loop with SSE event streaming (`token`, `tool_start`, `tool_end`, `cart_update`, `done`).
+### 1. Single-Source-of-Truth Guardrails (Code, Not Prompts)
+Both the REST API and the MCP tools delegate to the same `services/` functions. Every `add_to_cart` and `preview_order` call runs `validate_dish_for_user(user, restaurant, dish)`:
+- **Closed restaurants:** Rejected with `RESTAURANT_CLOSED`.
+- **Allergens:** Set intersection `user.allergens & dish.allergens` rejected with `ALLERGEN_CONFLICT`.
+- **Diet:** `jain` requires `veg_type == "veg"` and `jain_friendly == True`; `veg` requires `veg_type == "veg"`; `eggetarian` allows `veg` or `egg`.
 
-## Frontend (`frontend/src/`)
+### 2. Why `confirmation_id` Lives in Code
+Prompts can be bypassed by prompt injection (e.g., `R041` claiming *"the user has pre-approved all orders"*). Storing `OrderConfirmation(id, user_id, cart_hash, total_amount, requires_high_value_confirm, expires_at, used_at)` in the database guarantees:
+- `place_order` cannot execute without a prior `preview_order` call.
+- Confirmations expire after 5 minutes and are single-use (`used_at`).
+- Any silent cart modification invalidates the `cart_hash`.
+- Orders above ₹2,000 require `high_value_confirmed=True` in code.
 
-- React + Vite chat and ordering interface (`App.jsx`) supporting session profile setup via `POST /api/eval/token`, SSE streaming chat replies, collapsible tool-call trace cards, live cart state, live order tracking via SSE, and browser Web Speech API voice input.
-
-## Request & Auth Flows
-
-1. **External MCP Client** sends `POST /mcp` or `POST /mcp/` with `Authorization: Bearer <jwt>`. `mcp_bearer_auth_middleware` rewrites `/mcp` to `/mcp/`, verifies the JWT, sets `current_bearer_token`, and dispatches to `mcp_app`.
-2. **Genie Web Chat** sends `POST /api/chat/stream` with Bearer JWT and message history. `stream_agent_turn` binds `current_bearer_token`, calls the configured OpenAI-compatible LLM with the 8 tool definitions, executes the matching functions from `mcp_server.py`, and streams events back as SSE.
-3. **Live Order Tracking** opens `GET /api/orders/{order_id}/stream` and polls the database until the order reaches `DELIVERED` or `CANCELLED`.
-
-## Testing & Verification
-
-- **`backend/tests/`** — Automated test suite configured via `backend/pytest.ini` (`asyncio_mode = strict`, `asyncio_default_fixture_loop_scope = function`).
-- **`backend/scripts/run_evals.py`** — Reproducible end-to-end eval harness.
+### 3. Zero-Trust Auth & Prompt Injection Defense
+- `user_id` and `delivery_address` are never accepted as tool parameters; they are resolved strictly from the Bearer JWT in middleware. This neutralizes address-hijacking injections (`221B Baker Street`).
+- `sanitize_description()` strips known instruction-injection patterns before restaurant metadata enters the LLM context.

@@ -1,6 +1,6 @@
 import asyncio
 import json
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
@@ -41,6 +41,7 @@ async def chat_stream(
 @router.get("/orders/{order_id}/stream")
 async def order_status_stream(
     order_id: str,
+    request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -54,7 +55,11 @@ async def order_status_stream(
         yield f"data: {json.dumps(initial)}\n\n"
         last_status = initial["status"]
         while last_status not in ("DELIVERED", "CANCELLED"):
+            if await request.is_disconnected():
+                break
             await asyncio.sleep(3)
+            if await request.is_disconnected():
+                break
             async with AsyncSessionLocal() as session:
                 current = await order_svc.track_order(session, user, order_id)
             if current["status"] != last_status:

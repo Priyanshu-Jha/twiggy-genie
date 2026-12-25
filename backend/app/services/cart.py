@@ -49,6 +49,7 @@ async def view_cart(db: AsyncSession, user: User) -> dict:
                 "quantity": cart_item.quantity,
                 "line_total": line_total,
                 "veg_type": dish.veg_type,
+                "jain_friendly": dish.jain_friendly,
                 "spice_level": dish.spice_level,
                 "allergens": dish.allergens,
             }
@@ -65,6 +66,8 @@ async def view_cart(db: AsyncSession, user: User) -> dict:
 
 
 async def add_to_cart(db: AsyncSession, user: User, dish_id: str, quantity: int = 1) -> dict:
+    if quantity > 50:
+        raise GuardrailError("INVALID_QUANTITY", "Quantity cannot exceed 50.")
     if quantity == 0:
         await db.execute(
             delete(CartItem).where(CartItem.user_id == user.id, CartItem.dish_id == dish_id)

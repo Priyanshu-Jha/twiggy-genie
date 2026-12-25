@@ -37,7 +37,9 @@ def is_diet_compatible(user_diet: str, dish: Dish) -> bool:
         return veg_type == "veg"
     if diet == "eggetarian":
         return veg_type in ("veg", "egg")
-    return True
+    if diet == "nonveg":
+        return True
+    return False
 
 
 def find_allergen_conflicts(user_allergens: list[str], dish_allergens: list[str]) -> list[str]:

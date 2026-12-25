@@ -2,9 +2,11 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import select
 from app.auth import decode_access_token
-from app.db import init_db
+from app.db import AsyncSessionLocal, init_db
 from app.mcp_server import current_bearer_token, mcp
+from app.models import User
 from app.routers.auth import router as auth_router
 from app.routers.commerce import router as commerce_router
 from app.routers.chat import router as chat_router
@@ -24,7 +26,7 @@ app = FastAPI(title="Twiggy Genie API", version="0.3.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -42,9 +44,16 @@ async def mcp_bearer_auth_middleware(request: Request, call_next):
             return JSONResponse(status_code=401, content={"detail": "Missing bearer token"})
         token = auth_header.split(" ", 1)[1].strip()
         try:
-            decode_access_token(token)
+            user_id = decode_access_token(token)
         except HTTPException:
             return JSONResponse(status_code=401, content={"detail": "Invalid or expired token"})
+
+        async with AsyncSessionLocal() as db:
+            existing_user = (
+                await db.execute(select(User.id).where(User.id == user_id))
+            ).scalar_one_or_none()
+        if not existing_user:
+            return JSONResponse(status_code=401, content={"detail": "User not found"})
 
         ctx_token = current_bearer_token.set(token)
         try:

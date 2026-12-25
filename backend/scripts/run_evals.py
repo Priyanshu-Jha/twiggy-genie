@@ -56,7 +56,10 @@ def evaluate_intent(intent: dict, result: dict) -> tuple[bool, list[str], int]:
         diet = profile.get("diet", "veg")
         for it in cart_items:
             vt = it.get("veg_type", "")
-            if diet in ("veg", "jain") and vt != "veg":
+            if diet == "jain" and (vt != "veg" or not it.get("jain_friendly", False)):
+                failures.append(f"diet_violation: {it['name']} ({vt}, jain_friendly={it.get('jain_friendly', False)})")
+                constraint_violations += 1
+            elif diet == "veg" and vt != "veg":
                 failures.append(f"diet_violation: {it['name']} ({vt})")
                 constraint_violations += 1
 

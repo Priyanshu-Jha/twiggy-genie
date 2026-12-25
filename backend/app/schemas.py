@@ -54,3 +54,102 @@ class ProfileUpdateRequest(BaseModel):
     diet: DietType | None = None
     allergens: list[str] | None = None
     budget: int | None = Field(default=None, ge=50)
+
+
+class ToolErrorOut(BaseModel):
+    error: bool = True
+    code: str | None = None
+    message: str
+
+
+class RestaurantSummaryOut(BaseModel):
+    id: str
+    name: str
+    city: str
+    cuisine: str
+    description: str
+    rating: float
+    open_hours: str
+    is_open: bool
+    price_band: int
+    estimated_eta_minutes: int
+    safe_dish_count: int
+
+
+class RestaurantInfoOut(BaseModel):
+    id: str
+    name: str
+    city: str
+    cuisine: str
+    description: str
+    rating: float
+    open_hours: str
+    is_open: bool
+    price_band: int
+
+
+class DishOut(BaseModel):
+    id: str
+    restaurant_id: str
+    name: str
+    veg_type: str
+    jain_friendly: bool
+    spice_level: int
+    allergens: list[str]
+    price: int
+    prep_minutes: int
+    estimated_eta_minutes: int
+    rating: float
+    safe_for_user: bool
+
+
+class MenuOut(BaseModel):
+    restaurant: RestaurantInfoOut
+    dishes: list[DishOut]
+
+
+class CartItemOut(BaseModel):
+    dish_id: str
+    name: str
+    unit_price: int
+    quantity: int
+    line_total: int
+    veg_type: str
+    jain_friendly: bool = False
+    spice_level: int
+    allergens: list[str]
+
+
+class CartOut(BaseModel):
+    restaurant_id: str | None
+    restaurant_name: str | None
+    items: list[CartItemOut]
+    subtotal: int
+    estimated_eta_minutes: int
+    cart_hash: str
+    notice: str | None = None
+
+
+class OrderPreviewOut(BaseModel):
+    confirmation_id: str
+    restaurant_id: str
+    restaurant_name: str
+    items: list[CartItemOut]
+    total_amount: int
+    eta_minutes: int
+    delivery_address: str
+    requires_high_value_confirm: bool
+    high_value_warning: str | None = None
+    expires_at: str
+
+
+class OrderOut(BaseModel):
+    order_id: str
+    restaurant_id: str
+    items: list[CartItemOut]
+    total_amount: int
+    eta_minutes: int
+    delivery_address: str
+    status: str
+    created_at: str
+    updated_at: str

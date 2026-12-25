@@ -144,6 +144,10 @@ async def place_order(
     if not restaurant or not restaurant.is_open:
         raise GuardrailError("RESTAURANT_CLOSED", "Restaurant is currently closed.")
 
+    for item in cart["items"]:
+        dish = (await db.execute(select(Dish).where(Dish.id == item["dish_id"]))).scalar_one()
+        validate_dish_for_user(user, restaurant, dish)
+
     order = Order(
         user_id=user.id,
         restaurant_id=conf.restaurant_id,

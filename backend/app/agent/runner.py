@@ -3,6 +3,7 @@ import json
 import time
 from collections.abc import AsyncGenerator
 from openai import AsyncOpenAI
+from pydantic import BaseModel
 from sqlalchemy import select
 from app.agent.prompts import build_system_prompt
 from app.config import settings
@@ -19,6 +20,7 @@ from app.mcp_server import (
     view_cart,
 )
 from app.models import OrderConfirmation, User
+from app.services import cart as cart_svc
 
 TOOL_FUNCTIONS = {
     "search_restaurants": search_restaurants,
@@ -43,7 +45,10 @@ OPENAI_TOOLS = [
                     "city": {"type": "string"},
                     "cuisine": {"type": "string"},
                     "min_rating": {"type": "number"},
-                    "max_price_band": {"type": "integer"},
+                    "max_price_band": {
+                        "type": "integer",
+                        "description": "Price tier integer from 1 (budget) to 3 (premium). Do NOT pass rupee amounts.",
+                    },
                     "veg_only": {"type": "boolean"},
                     "max_eta_minutes": {"type": "integer"},
                     "only_open": {"type": "boolean"},
@@ -64,8 +69,14 @@ OPENAI_TOOLS = [
                     "restaurant_id": {"type": "string"},
                     "only_safe": {"type": "boolean"},
                     "max_price": {"type": "integer"},
-                    "min_spice": {"type": "integer"},
-                    "max_spice": {"type": "integer"},
+                    "min_spice": {
+                        "type": "integer",
+                        "description": "Spice level integer from 1 (mild) to 5 (very spicy).",
+                    },
+                    "max_spice": {
+                        "type": "integer",
+                        "description": "Spice level integer from 1 (mild) to 5 (very spicy).",
+                    },
                 },
                 "required": ["restaurant_id"],
             },
@@ -150,6 +161,14 @@ def _get_client() -> AsyncOpenAI:
     return AsyncOpenAI(api_key=settings.llm_api_key, base_url=settings.llm_base_url)
 
 
+def _normalize_tool_result(value):
+    if isinstance(value, BaseModel):
+        return value.model_dump(mode="json")
+    if isinstance(value, list):
+        return [_normalize_tool_result(item) for item in value]
+    return value
+
+
 async def _get_pending_confirmation(user_id: str) -> dict | None:
     async with AsyncSessionLocal() as db:
         res = await db.execute(
@@ -168,6 +187,15 @@ async def _get_pending_confirmation(user_id: str) -> dict | None:
         if exp.tzinfo is None:
             exp = exp.replace(tzinfo=timezone.utc)
         if datetime.now(timezone.utc) > exp:
+            return None
+        user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+        if not user:
+            return None
+        cart = await cart_svc.view_cart(db, user)
+        if not cart["items"]:
+            return None
+        current_hash = cart_svc.compute_cart_hash(cart["items"])
+        if current_hash != conf.cart_hash or cart["restaurant_id"] != conf.restaurant_id:
             return None
         return {
             "id": conf.id,
@@ -223,13 +251,13 @@ async def stream_agent_turn(
                         result = {"error": True, "message": f"Unknown tool: {name}"}
                     else:
                         try:
-                            result = await fn(**args)
+                            result = _normalize_tool_result(await fn(**args))
                         except Exception as exc:
                             result = {"error": True, "message": str(exc)}
 
                     yield {"type": "tool_end", "name": name, "args": args, "result": result}
                     if name in ("add_to_cart", "place_order", "view_cart"):
-                        cart_state = await view_cart()
+                        cart_state = _normalize_tool_result(await view_cart())
                         yield {"type": "cart_update", "cart": cart_state}
 
                     tool_payload = result
@@ -272,7 +300,7 @@ async def stream_agent_turn(
             for chunk in text.split(" "):
                 yield {"type": "token", "content": chunk + " "}
 
-        cart_state = await view_cart()
+        cart_state = _normalize_tool_result(await view_cart())
         yield {"type": "cart_update", "cart": cart_state}
         yield {
             "type": "done",
